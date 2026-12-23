@@ -228,11 +228,12 @@
   (testing "short flags are unique (tools.cli does not check this)"
     (let [shorts (keep first cli-options)]
       (is (= (count shorts) (count (set shorts))) (str "duplicates: " (frequencies shorts)))))
-  (testing "-d is an integer duration and -D a keyword set"
-    (let [{:keys [options errors]} (cli/parse-opts ["-d" "45" "-D" "CANX, CANCELED" "-z" "Europe/Paris"] cli-options)]
+  (testing "-d is an integer duration, -D and -K keyword sets"
+    (let [{:keys [options errors]} (cli/parse-opts ["-d" "45" "-D" "CANX, CANCELED" "-K" "NEXT, WAIT" "-z" "Europe/Paris"] cli-options)]
       (is (empty? errors))
       (is (= 45 (:default-duration options)))
       (is (= #{"CANX" "CANCELED"} (:done-keywords options)))
+      (is (= #{"NEXT" "WAIT"} (:todo-keywords options)))
       (is (= (java.time.ZoneId/of "Europe/Paris") (:time-zone options)))))
   (testing "invalid values are rejected by the parser"
     (is (seq (:errors (cli/parse-opts ["-d" "DONE"] cli-options))))

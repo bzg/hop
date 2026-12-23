@@ -16,7 +16,12 @@
                           "-z" "Europe/Paris" "-d" "45" "-a"]]
    ["ics-anon" "anon.ics" ["-R" "2025-03-01" "-w" "12"
                            "-z" "Europe/Paris" "-d" "60" "-a"]]
-   ["ics-anon" "unbounded.anon.ics" ["-z" "Europe/Paris"]]])
+   ["ics-anon" "available.anon.ics" ["-R" "2025-03-01" "-w" "12"
+                                     "-z" "Europe/Paris" "-d" "60" "-a"
+                                     "-A" "^Réunion"]]
+   ["ics-anon" "unbounded.anon.ics" ["-z" "Europe/Paris"]]
+   ["ics-anon" "unbounded.available.anon.ics" ["-z" "Europe/Paris" "-d" "30"
+                                               "-A" "^(Réunion|Daily)"]]])
 
 (defn- expected-file [ext] (str expected-dir "/test." ext))
 

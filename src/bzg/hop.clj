@@ -1422,8 +1422,9 @@ li > p { margin-top: 0.5em; }
 (defn- render-busy-ics
   "Emit a VCALENDAR of zoned [start end rrule?] intervals as anonymised Busy
    VEVENTs. Datetimes are normalised to UTC (Z suffix) so no VTIMEZONE is
-   needed; zero-length intervals get no DTEND."
-  [intervals]
+   needed; zero-length intervals get no DTEND. The availability
+   components, if any, come first."
+  [intervals & [availability]]
   (let [now     (.format utc-dtf (java.time.Instant/now))
         fmt-utc (fn [zdt] (.format utc-dtf (.toInstant zdt)))
         event   (fn [idx [s e rrule]]
@@ -1440,33 +1441,71 @@ li > p { margin-top: 0.5em; }
                               "STATUS:CONFIRMED"
                               "TRANSP:OPAQUE"
                               "END:VEVENT"])))]
-    (vcalendar ["CALSCALE:GREGORIAN"] (map-indexed event intervals))))
+    (vcalendar ["CALSCALE:GREGORIAN"]
+               (concat availability (map-indexed event intervals)))))
+
+(defn- render-availability
+  "A VAVAILABILITY (RFC 7953) starting at the zoned datetime since, with
+   one AVAILABLE per zoned [start end rrule?] interval: from since on,
+   one is free only within them. Zero-length intervals are dropped."
+  [since intervals]
+  (let [now     (.format utc-dtf (java.time.Instant/now))
+        fmt-utc (fn [zdt] (.format utc-dtf (.toInstant zdt)))
+        slot    (fn [idx [s e rrule]]
+                  (concat
+                   ["BEGIN:AVAILABLE"
+                    (str "UID:available-" idx "-" (fmt-utc s) "@hop")
+                    (str "DTSTAMP:" now)
+                    (str "DTSTART:" (fmt-utc s))
+                    (str "DTEND:" (fmt-utc e))]
+                   (when rrule [rrule])
+                   ["END:AVAILABLE"]))]
+    (str/join "\r\n"
+              (concat
+               ["BEGIN:VAVAILABILITY"
+                "UID:availability@hop"
+                (str "DTSTAMP:" now)
+                (str "DTSTART:" (fmt-utc since))]
+               (apply concat
+                      (map-indexed slot (remove (fn [[s e]] (.isEqual s e)) intervals)))
+               ["END:VAVAILABILITY"]))))
 
 (defn- render-ast-as-busy-ics
   "Render the AST as anonymised \"Busy\" blocks. With --weeks, repeaters are
    expanded over the bounded window and overlapping blocks are merged;
    without it every timestamp yields one block and repeaters keep their
    RRULE, like the plain ics format. --reference-date filters out items
-   starting before it."
+   starting before it.
+   With --available, the entries whose title matches are not busy: they
+   go to a VAVAILABILITY starting with the earliest of them, whether or
+   not it falls in the window."
   [ast opts]
   (let [tz       (opts->zone opts)
         duration (:default-duration opts)
         ref      (or (:reference-date opts) (java.time.LocalDate/now tz))
-        entries  (busy-entries ast (:all-day opts))]
-    (if-let [w (:weeks opts)]
-      (let [win-s  (ldt->zdt (.atStartOfDay ref) tz)
-            win-e  (ldt->zdt (.atStartOfDay (.plusWeeks ref w)) tz)
-            events (mapcat #(entry->intervals % duration tz win-s win-e) entries)]
-        (render-busy-ics (-> events sort-intervals merge-intervals-zoned)))
-      (let [win-s  (when (:reference-date opts) (.atStartOfDay ref))
-            blocks (->> entries
-                        (filter #(or (nil? win-s) (item-in-window? % win-s nil)))
-                        (map (fn [entry]
-                               (let [[s e] (entry->base entry duration)]
-                                 [(ldt->zdt s tz) (ldt->zdt e tz)
-                                  (org-repeater-to-rrule (:repeater entry))])))
-                        sort-intervals)]
-        (render-busy-ics blocks)))))
+        free?    #(some-> (:available opts) (re-find (str (:title %))))
+        entries  (busy-entries ast (:all-day opts))
+        free     (filter free? entries)
+        blocks
+        (fn [entries]
+          (if-let [w (:weeks opts)]
+            (let [win-s  (ldt->zdt (.atStartOfDay ref) tz)
+                  win-e  (ldt->zdt (.atStartOfDay (.plusWeeks ref w)) tz)
+                  events (mapcat #(entry->intervals % duration tz win-s win-e) entries)]
+              (-> events sort-intervals merge-intervals-zoned))
+            (let [win-s (when (:reference-date opts) (.atStartOfDay ref))]
+              (->> entries
+                   (filter #(or (nil? win-s) (item-in-window? % win-s nil)))
+                   (map (fn [entry]
+                          (let [[s e] (entry->base entry duration)]
+                            [(ldt->zdt s tz) (ldt->zdt e tz)
+                             (org-repeater-to-rrule (:repeater entry))])))
+                   sort-intervals))))]
+    (render-busy-ics
+     (blocks (remove free? entries))
+     (when (seq free)
+       (let [since (first (sort (map #(first (entry->base % duration)) free)))]
+         [(render-availability (ldt->zdt since tz) (blocks free))])))))
 
 (defn- prepare-ast [ast]
   (let [options (parse-options-string (meta-string ast :options))]
@@ -1685,8 +1724,12 @@ li > p { margin-top: 0.5em; }
    ;; Cross-format DONE handling
    ["-D" "--done-keywords KW,KW" "Comma-separated extra DONE keywords (e.g. CANX,CANCELED); merged with DONE and any #+TODO: directives in the file"
     :parse-fn #(into #{} (remove str/blank? (map str/trim (str/split % #","))))]
+   ["-K" "--todo-keywords KW,KW" "Comma-separated extra not-done keywords (e.g. NEXT,WAIT); merged with TODO and any #+TODO: directives in the file"
+    :parse-fn #(into #{} (remove str/blank? (map str/trim (str/split % #","))))]
    ["-k" "--keep-done" "Keep subtrees whose heading is in a DONE state (by default they're stripped from every output)"]
    ;; Tuning for the ics and ics-anon formats
+   ["-A" "--available REGEX" "ics-anon: SCHEDULED entries whose title matches are availability (VAVAILABILITY), not busy time"
+    :parse-fn re-pattern]
    ["-a" "--all-day" "also emit all-day SCHEDULED/DEADLINE (excluded by default; ics-anon only takes those without a TODO keyword)"]
    ["-d" "--default-duration N" "minutes for events without an end time (only added when set)"
     :parse-fn #(Integer/parseInt %) :validate [pos? "Must be positive"]]
@@ -1780,7 +1823,8 @@ li > p { margin-top: 0.5em; }
     (let [ast           (organ/parse-org
                          org-content
                          {:unwrap?       (not (:no-unwrap options))
-                          :todo-keywords {:done (vec (:done-keywords options))}})
+                          :todo-keywords {:todo (vec (:todo-keywords options))
+                                          :done (vec (:done-keywords options))}})
           done-keywords (set (:done (:todo-keywords ast)))
           filtered      (cond-> (organ/filter-ast ast (filter-opts options))
                           (not (:keep-done options)) (prune-done-sections done-keywords))

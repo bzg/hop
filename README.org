@@ -54,9 +54,11 @@ Filters select headings; the rest of the document is dropped.
 Subtrees whose heading is in a DONE state are stripped from every
 output; =-k/--keep-done= keeps them. The DONE set comes from the
 =#+TODO:=-style directives of the file (Org's =TODO=/=DONE= defaults
-otherwise), extended with =-D=:
+otherwise), extended with =-D=; =-K= extends the not-done keywords the
+same way:
 
 : hop -D CANX,CANCELED notes.org  # Extra DONE keywords, comma-separated
+: hop -K NEXT,WAIT notes.org      # Extra not-done keywords, comma-separated
 : hop -k notes.org                # Keep DONE subtrees
 
 ** HTML export
@@ -102,6 +104,7 @@ every other format, as they carry no rendering of their own.
 | =-d/--default-duration= | Minutes for events without an end time (none added unless set)          |
 | =-z/--time-zone=        | Zone anchoring the Org timestamps (system zone by default), validated   |
 | =-a/--all-day=          | Also emit all-day entries (excluded by default)                         |
+| =-A/--available REGEX=  | =ics-anon=: entries whose title matches are availability, not busy time   |
 
 =SCHEDULED= timestamps become =VEVENT=; a =DEADLINE= under a heading with a
 TODO keyword becomes a =VTODO= (a due date reserves no time, so it never
@@ -116,7 +119,13 @@ For =ics-anon=, an all-day =SCHEDULED= entry counts as busy only with =-a=
 and only when its heading bears no TODO keyword: a "Vacation" heading
 blocks its day, a task merely scheduled on a date does not.
 
+With =-A REGEX=, =ics-anon= emits the =SCHEDULED= entries whose title matches
+as the =AVAILABLE= blocks of a =VAVAILABILITY= ([[https://www.rfc-editor.org/rfc/rfc7953][RFC 7953]]) starting with the
+earliest of them: from then on, one is free only within them. The
+other entries stay busy blocks.
+
 : hop -f ics -z Europe/Paris -d 45 notes.org               # 45-minute default events
+: hop -f ics-anon -w 4 -a -A '^Office:' notes.org           # free only within "Office: ..." entries
 : hop -f ics-anon -R 2026-01-05 -w 12 -a notes.org         # 12-week free/busy from a fixed date
 
 ** Other options
